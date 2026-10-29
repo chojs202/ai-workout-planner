@@ -44,6 +44,7 @@ export const GlobalStyle = createGlobalStyle`
 
   html {
     font-size: 16px;
+    scrollbar-gutter: stable;
   }
 
   html,
