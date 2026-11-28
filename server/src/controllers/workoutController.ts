@@ -11,6 +11,24 @@ import {
     updateCompletedWorkoutSchema,
     updateWorkoutSetSchema,
 } from "../validators/workoutValidator.js";
+type SetResult = { actualReps: number | null; isCompleted: boolean };
+
+// A historical completion may be retained, but cannot be newly claimed with zero or missing reps.
+function invalidCompletion(previous: SetResult | undefined, input: SetResult): boolean {
+    return input.isCompleted && (input.actualReps === null || input.actualReps === 0)
+        && !(previous?.isCompleted && previous.actualReps === input.actualReps);
+}
+
+function completionAfterEdit(previous: SetResult | undefined, reps: number | null): boolean {
+    if (previous?.actualReps === reps) return previous.isCompleted;
+    return reps !== null && reps > 0;
+}
+
+function rejectCompletion(response: Response) {
+    const message = "세트를 새로 완료하려면 실제 반복 횟수가 1회 이상이어야 합니다.";
+    return response.status(400).json({ message, errors: [{ path: "actualReps", message }] });
+}
+
 function serializeWorkout(workout: HydratedDocument<IWorkout>) {
     return {
         id: workout._id.toString(),
@@ -31,10 +49,7 @@ function serializeWorkout(workout: HydratedDocument<IWorkout>) {
                 targetWeightKg: set.targetWeightKg,
                 actualReps: set.actualReps,
                 actualWeightKg: set.actualWeightKg,
-                isCompleted:
-                    workout.status === "completed"
-                        ? set.actualReps !== null && set.actualReps > 0
-                        : set.isCompleted,
+                isCompleted: set.isCompleted,
             })),
             restSeconds: exercise.restSeconds,
             routineNotes: exercise.routineNotes,
@@ -208,12 +223,13 @@ export async function updateWorkoutSet(
                 message: "운동 세트를 찾을 수 없습니다.",
             });
         }
-        workoutSet.actualReps = actualReps;
-        workoutSet.actualWeightKg = actualWeightKg;
+        if (invalidCompletion(workoutSet, validationResult.data)) return rejectCompletion(response);
         workoutSet.isCompleted =
             workout.status === "completed"
-                ? actualReps !== null && actualReps > 0
+                ? completionAfterEdit(workoutSet, actualReps)
                 : isCompleted;
+        workoutSet.actualReps = actualReps;
+        workoutSet.actualWeightKg = actualWeightKg;
         await workout.save();
         return response.status(200).json({
             workout: serializeWorkout(workout),
@@ -352,6 +368,15 @@ export async function updateCompletedWorkout(
                     exercise,
                 ]),
             );
+            for (const exercise of updates.values()) {
+                const previous = workout.exercises.find((item) => item.routineExerciseId === exercise.routineExerciseId);
+                const previousSets = new Map(previous?.sets.map((set) => [set.setNumber, set]));
+                for (const set of exercise.sets) {
+                    const original = previousSets.get(set.setNumber);
+                    if (invalidCompletion(original, set)) return rejectCompletion(response);
+                    set.isCompleted = completionAfterEdit(original, set.actualReps);
+                }
+            }
             const exercises = workout.exercises
                 .filter((exercise) => !deletedIds.has(exercise.routineExerciseId))
                 .map(
@@ -369,7 +394,7 @@ export async function updateCompletedWorkout(
                                 targetWeightKg: set.targetWeightKg,
                                 actualReps: set.actualReps,
                                 actualWeightKg: set.actualWeightKg,
-                                isCompleted: set.actualReps !== null && set.actualReps > 0,
+                                isCompleted: set.isCompleted,
                             })),
                         },
                 );
@@ -386,10 +411,6 @@ export async function updateCompletedWorkout(
                 return response
                     .status(400)
                     .json({ message: "운동 종목 또는 세트 수가 올바르지 않습니다." });
-            }
-            for (const exercise of exercises) {
-                for (const set of exercise.sets)
-                    set.isCompleted = set.actualReps !== null && set.actualReps > 0;
             }
             const saved = await Workout.findOneAndUpdate(
                 {
@@ -504,6 +525,7 @@ export async function updateCompletedWorkout(
                         message: "수정할 운동 세트 정보가 일치하지 않습니다.",
                     });
                 }
+                if (invalidCompletion(workoutSet, requestedSet)) return rejectCompletion(response);
             }
         }
         for (const exercise of remainingExercises) {
@@ -517,10 +539,9 @@ export async function updateCompletedWorkout(
                 if (!requestedSet) {
                     continue;
                 }
+                workoutSet.isCompleted = completionAfterEdit(workoutSet, requestedSet.actualReps);
                 workoutSet.actualReps = requestedSet.actualReps;
                 workoutSet.actualWeightKg = requestedSet.actualWeightKg;
-                workoutSet.isCompleted =
-                    requestedSet.actualReps !== null && requestedSet.actualReps > 0;
             }
         }
         for (let index = workout.exercises.length - 1; index >= 0; index -= 1) {

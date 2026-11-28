@@ -20,6 +20,7 @@ import CommonModal, {
 } from "../components/common/CommonModal";
 import { showSuccessToast } from "../utils/successToast";
 import { usePageLoading } from "../hooks/usePageLoading";
+import { completionForSave } from "../utils/workoutSetCompletion";
 
 type WorkoutMessage =
   | ""
@@ -81,14 +82,11 @@ function createSetDrafts(workout: Workout): Record<string, SetDraft> {
         actualReps:
           set.actualReps !== null
             ? String(set.actualReps)
-            : workout.status === "in_progress"
+            : workout.status === "in_progress" && !set.isCompleted
               ? String(set.targetReps)
               : "",
 
-        isCompleted:
-          workout.status === "completed"
-            ? set.actualReps !== null && set.actualReps > 0
-            : set.isCompleted,
+        isCompleted: set.isCompleted,
       };
     });
   });
@@ -1005,7 +1003,7 @@ function exerciseDraftSnapshot(draft: RecordExerciseDraft): string {
   });
 }
 
-function parseExerciseDraft(draft: RecordExerciseDraft): WorkoutExercise {
+function parseExerciseDraft(draft: RecordExerciseDraft, stored: WorkoutExercise | undefined): WorkoutExercise {
   if (!draft.name.trim() || draft.name.trim().length > 100)
     throw new Error("routineFormItemNameRequired");
   if (!draft.muscleGroups.length)
@@ -1055,7 +1053,11 @@ function parseExerciseDraft(draft: RecordExerciseDraft): WorkoutExercise {
         targetWeightKg: weight(set.targetWeightKg),
         actualReps,
         actualWeightKg: weight(set.actualWeightKg),
-        isCompleted: actualReps !== null && actualReps > 0,
+        isCompleted: completionForSave(
+          "completed",
+          stored?.sets.find((item) => item.setNumber === set.setNumber),
+          actualReps,
+        ),
       };
     }),
   };
@@ -1659,7 +1661,8 @@ function WorkoutPage() {
     draft: RecordExerciseDraft,
   ): WorkoutExercise | null {
     try {
-      return parseExerciseDraft(draft);
+      const stored = workout?.exercises.find((item) => item.routineExerciseId === draft.original.routineExerciseId);
+      return parseExerciseDraft(draft, stored);
     } catch (error) {
       const key =
         error instanceof Error
@@ -1936,7 +1939,11 @@ function WorkoutPage() {
 
     const weightText = draft.actualWeightKg.trim();
 
-    if (repsText.length === 0 && workout.status === "in_progress") {
+    const stored = workout.exercises
+      .find((item) => item.routineExerciseId === routineExerciseId)
+      ?.sets.find((item) => item.setNumber === setNumber);
+    const retainsMissingReps = stored?.isCompleted && stored.actualReps === null;
+    if (repsText.length === 0 && workout.status === "in_progress" && !retainsMissingReps) {
       setSetSaveErrorMessage({ translationKey: "workoutRepsRequired" });
       return false;
     }
@@ -1965,12 +1972,13 @@ function WorkoutPage() {
 
     setSetSaveErrorMessage("");
 
+    const isCompleted = completionForSave(workout.status, stored, actualReps);
     if (workout.status === "completed" && isEditingCompletedWorkout) {
       setSetDrafts((current) => ({
         ...current,
         [key]: {
           ...current[key],
-          isCompleted: actualReps !== null && actualReps > 0,
+          isCompleted,
         },
       }));
       closeSetEditor(key);
@@ -1985,10 +1993,7 @@ function WorkoutPage() {
         setNumber,
         actualReps,
         actualWeightKg,
-        isCompleted:
-          workout.status === "completed"
-            ? actualReps !== null && actualReps > 0
-            : true,
+        isCompleted,
       });
 
       setWorkout(result.workout);
@@ -2092,10 +2097,6 @@ function WorkoutPage() {
       return;
     }
 
-    if (actualReps === null) {
-      return;
-    }
-
     setUndoingSetKey(key);
 
     try {
@@ -2147,7 +2148,9 @@ function WorkoutPage() {
       [key]: {
         actualWeightKg: "",
         actualReps: "",
-        isCompleted: false,
+        isCompleted: completionForSave("completed", workout.exercises
+          .find((item) => item.routineExerciseId === routineExerciseId)
+          ?.sets.find((item) => item.setNumber === setNumber), null),
       },
     }));
   }
@@ -2807,6 +2810,9 @@ function WorkoutPage() {
                               : String(set.actualReps);
                           const isSaving = savingSetKey === key;
                           const isSetEditing = editingSets[key] !== undefined;
+                          const savesZeroAsIncomplete =
+                            workout.status === "in_progress" && draft.actualReps.trim() !== "" &&
+                            Number(draft.actualReps) === 0 && !completionForSave("in_progress", set, 0);
                           const canEditSet = true;
                           const showSetForm =
                             canEditSet &&
@@ -2906,9 +2912,11 @@ function WorkoutPage() {
                                         >
                                           {isSaving
                                             ? t("workoutSavingSet")
-                                            : isSetEditing
-                                              ? t("workoutSaveSetEdit")
-                                              : t("workoutCompleteSet")}
+                                            : savesZeroAsIncomplete
+                                              ? t("workoutSaveIncompleteSet")
+                                              : isSetEditing
+                                                ? t("workoutSaveSetEdit")
+                                                : t("workoutCompleteSet")}
                                         </SetSaveButton>
                                       )}
 
