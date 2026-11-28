@@ -49,13 +49,23 @@ vi.mock(
 );
 
 const jwtSecret = "workout-route-test-secret";
+const fixtureUserId = "507f1f77bcf86cd799439010";
+const deletedUserId = "507f1f77bcf86cd799439011";
+const currentTokenVersion = 2;
+const userFindById = vi.hoisted(() => vi.fn());
 
-function createAuthToken(userId: string): string {
+vi.mock("../models/User.js", () => ({
+    User: { findById: userFindById },
+}));
+
+function createAuthToken(
+    userId: string,
+    payload: { tokenVersion?: number } = { tokenVersion: currentTokenVersion },
+): string {
     return jwt.sign(
-        {
-            sub: userId,
-        },
+        payload,
         jwtSecret,
+        { subject: userId, algorithm: "HS256", expiresIn: "1d" },
     );
 }
 
@@ -70,6 +80,13 @@ describe("workout routes 인증 및 권한", () => {
         workoutModelMocks.findOne.mockReset();
         workoutModelMocks.findOneAndDelete.mockReset();
         routineModelMocks.findOne.mockReset();
+        userFindById.mockReset().mockImplementation((id: string) => ({
+            select: () => ({
+                lean: async () => id === fixtureUserId
+                    ? { _id: fixtureUserId, tokenVersion: currentTokenVersion }
+                    : null,
+            }),
+        }));
     });
 
     afterEach(() => {
@@ -108,8 +125,34 @@ describe("workout routes 인증 및 권한", () => {
         ).not.toHaveBeenCalled();
     });
 
+    it.each([
+        { reason: "tokenVersion 누락", subject: fixtureUserId, payload: {} },
+        { reason: "잘못된 sub 형식", subject: "invalid-user-id", payload: { tokenVersion: currentTokenVersion } },
+    ])("$reason 토큰은 사용자 조회 전에 거부한다", async ({ subject, payload }) => {
+        const token = createAuthToken(subject, payload);
+        const response = await request(app).get("/api/workouts")
+            .set("Cookie", `auth_token=${token}`).expect(401);
+
+        expect(response.body).toEqual({ message: "로그인이 필요합니다." });
+        expect(userFindById).not.toHaveBeenCalled();
+        expect(workoutModelMocks.find).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        { reason: "이전 토큰 버전", subject: fixtureUserId, tokenVersion: currentTokenVersion - 1 },
+        { reason: "존재하지 않는 사용자", subject: deletedUserId, tokenVersion: currentTokenVersion },
+    ])("$reason 요청은 사용자 조회 후 운동 조회 전에 거부한다", async ({ subject, tokenVersion }) => {
+        const token = createAuthToken(subject, { tokenVersion });
+        const response = await request(app).get("/api/workouts")
+            .set("Cookie", `auth_token=${token}`).expect(401);
+
+        expect(response.body).toEqual({ message: "로그인이 필요합니다." });
+        expect(userFindById).toHaveBeenCalledWith(subject);
+        expect(workoutModelMocks.find).not.toHaveBeenCalled();
+    });
+
     it("로그인한 사용자는 자신의 완료된 운동 기록을 조회한다", async () => {
-        const userId = "logged-in-user";
+        const userId = fixtureUserId;
         const authToken =
             createAuthToken(userId);
 
@@ -145,7 +188,7 @@ describe("workout routes 인증 및 권한", () => {
 
     it("잘못된 형식의 운동 ID는 DB에서 조회하지 않는다", async () => {
         const authToken =
-            createAuthToken("logged-in-user");
+            createAuthToken(fixtureUserId);
 
         const response = await request(app)
             .get(
@@ -168,7 +211,7 @@ describe("workout routes 인증 및 권한", () => {
     });
 
     it("다른 사용자의 운동 기록은 조회할 수 없다", async () => {
-        const userId = "logged-in-user";
+        const userId = fixtureUserId;
         const workoutId =
             "507f1f77bcf86cd799439011";
         const authToken =
@@ -202,7 +245,7 @@ describe("workout routes 인증 및 권한", () => {
     });
 
     it("다른 사용자의 운동 기록은 삭제할 수 없다", async () => {
-        const userId = "logged-in-user";
+        const userId = fixtureUserId;
         const workoutId =
             "507f1f77bcf86cd799439012";
         const authToken =
@@ -235,7 +278,7 @@ describe("workout routes 인증 및 권한", () => {
     });
     it("잘못된 운동 상태값으로 목록을 조회할 수 없다", async () => {
         const authToken =
-            createAuthToken("logged-in-user");
+            createAuthToken(fixtureUserId);
 
         const response = await request(app)
             .get("/api/workouts?status=all")
@@ -256,7 +299,7 @@ describe("workout routes 인증 및 권한", () => {
     });
 
     it("다른 사용자의 세트 기록은 수정할 수 없다", async () => {
-        const userId = "logged-in-user";
+        const userId = fixtureUserId;
         const workoutId =
             "507f1f77bcf86cd799439013";
         const authToken =
@@ -297,7 +340,7 @@ describe("workout routes 인증 및 권한", () => {
     });
 
     it("다른 사용자의 운동을 완료 처리할 수 없다", async () => {
-        const userId = "logged-in-user";
+        const userId = fixtureUserId;
         const workoutId =
             "507f1f77bcf86cd799439014";
         const authToken =
@@ -334,7 +377,7 @@ describe("workout routes 인증 및 권한", () => {
     });
 
     it("다른 사용자의 운동 종목은 삭제할 수 없다", async () => {
-        const userId = "logged-in-user";
+        const userId = fixtureUserId;
         const workoutId =
             "507f1f77bcf86cd799439015";
         const routineExerciseId = "exercise-1";
@@ -369,7 +412,7 @@ describe("workout routes 인증 및 권한", () => {
     });
 
     it("다른 사용자의 세트 기록은 초기화할 수 없다", async () => {
-        const userId = "logged-in-user";
+        const userId = fixtureUserId;
         const workoutId =
             "507f1f77bcf86cd799439016";
         const routineExerciseId = "exercise-1";
@@ -404,7 +447,7 @@ describe("workout routes 인증 및 권한", () => {
         });
     });
     it("다른 사용자의 루틴으로 운동을 시작할 수 없다", async () => {
-    const userId = "logged-in-user";
+    const userId = fixtureUserId;
     const routineId =
         "507f1f77bcf86cd799439021";
     const routineDayId =
@@ -443,7 +486,7 @@ describe("workout routes 인증 및 권한", () => {
 
 it("잘못된 운동 시작 요청은 DB를 조회하지 않는다", async () => {
     const authToken =
-        createAuthToken("logged-in-user");
+        createAuthToken(fixtureUserId);
 
     const response = await request(app)
         .post("/api/workouts")
@@ -469,7 +512,7 @@ it("잘못된 운동 시작 요청은 DB를 조회하지 않는다", async () =>
 });
 
 it("다른 사용자의 완료된 운동 기록은 전체 수정할 수 없다", async () => {
-    const userId = "logged-in-user";
+    const userId = fixtureUserId;
     const workoutId =
         "507f1f77bcf86cd799439022";
     const authToken =
@@ -520,7 +563,7 @@ it("수정할 세트가 없는 완료 기록 수정 요청은 DB를 조회하지
     const workoutId =
         "507f1f77bcf86cd799439023";
     const authToken =
-        createAuthToken("logged-in-user");
+        createAuthToken(fixtureUserId);
 
     const response = await request(app)
         .patch(
@@ -551,7 +594,7 @@ it("같은 세트가 중복된 완료 기록 수정 요청은 DB를 조회하지
     const workoutId =
         "507f1f77bcf86cd799439024";
     const authToken =
-        createAuthToken("logged-in-user");
+        createAuthToken(fixtureUserId);
 
     const duplicatedSet = {
         routineExerciseId: "exercise-1",

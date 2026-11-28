@@ -40,10 +40,9 @@ vi.mock(
 );
 vi.mock(
     "../models/Routine.js",
-    () => ({
-        Routine: {
-            findOne: vi.fn(),
-        },
+    async (importOriginal) => ({
+        ...await importOriginal<typeof import("../models/Routine.js")>(),
+        Routine: { findOne: vi.fn() },
     }),
 );
 
