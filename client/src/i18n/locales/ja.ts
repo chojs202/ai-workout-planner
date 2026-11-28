@@ -242,6 +242,7 @@ export const jaTranslations = {
     workoutActualRepsLabel: "実際の回数",
     workoutSavingSet: "保存中...",
     workoutCompleteSet: "セットを完了",
+    workoutSaveIncompleteSet: "0回・未完了として保存",
     workoutSaveSetEdit: "変更を保存",
     workoutUndoingSet: "取り消し中...",
     workoutUndoSet: "完了を取り消す",

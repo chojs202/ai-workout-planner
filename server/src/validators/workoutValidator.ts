@@ -46,16 +46,7 @@ export const updateWorkoutSetSchema = z
       .nullable(),
     isCompleted: z.boolean(),
   })
-  .strict()
-  .superRefine((data, context) => {
-    if (data.isCompleted && data.actualReps === null) {
-      context.addIssue({
-        code: "custom",
-        path: ["actualReps"],
-        message: "완료한 세트에는 실제 반복 횟수가 필요합니다.",
-      });
-    }
-  });
+  .strict(); // Completion also depends on the stored set (including historical records).
 export const completeWorkoutSchema = z
   .object({
     notes: z

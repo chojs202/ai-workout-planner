@@ -238,6 +238,7 @@ export const koTranslations = {
     workoutActualRepsLabel: "실제 반복 횟수",
     workoutSavingSet: "저장 중...",
     workoutCompleteSet: "세트 완료",
+    workoutSaveIncompleteSet: "0회 · 미완료로 저장",
     workoutSaveSetEdit: "수정 저장",
     workoutUndoingSet: "취소 처리 중...",
     workoutUndoSet: "완료 취소",

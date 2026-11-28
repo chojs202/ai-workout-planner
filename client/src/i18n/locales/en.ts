@@ -241,6 +241,7 @@ export const enTranslations = {
     workoutActualRepsLabel: "Actual reps",
     workoutSavingSet: "Saving...",
     workoutCompleteSet: "Complete set",
+    workoutSaveIncompleteSet: "Save 0 reps as incomplete",
     workoutSaveSetEdit: "Save changes",
     workoutUndoingSet: "Undoing...",
     workoutUndoSet: "Undo completion",
