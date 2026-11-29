@@ -449,7 +449,4 @@ export const enTranslations = {
     passwordResetGoToLogin: "Go to login",
     passwordResetTokenTimeLeft: "Time remaining to set your password",
     passwordResetForgotPassword: "Forgot your password?",
-    loginEmailNotFound: "This email address is not registered. Check your email address or create an account.",
-    loginInvalidPassword: "The password is incorrect.",
-    passwordResetEmailNotFound: "This email address is not registered.",
 } as const satisfies Record<keyof typeof koTranslations, string>;

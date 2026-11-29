@@ -8,10 +8,29 @@ import {
 import {
   aiRateLimiter,
   loginRateLimiter,
+  passwordResetRequestRateLimiter,
   signupRateLimiter,
 } from "./rateLimiters.js";
 
 describe("rate limiters", () => {
+  it("limits reset requests after five accepted responses regardless of account existence", async () => {
+    const app = express();
+    app.use(express.json());
+    app.post("/request", passwordResetRequestRateLimiter, (_request, response) => {
+      response.status(200).json({
+        code: "PASSWORD_RESET_REQUEST_ACCEPTED",
+        codeValiditySeconds: 180,
+        resendAfterSeconds: 60,
+      });
+    });
+    for (const email of ["registered@example.com", "missing@example.com", "registered@example.com", "missing@example.com", "registered@example.com"]) {
+      const allowed = await request(app).post("/request").send({ email });
+      expect(allowed.status).toBe(200);
+    }
+    const limited = await request(app).post("/request").send({ email: "missing@example.com" });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.ratelimit).toBeDefined();
+  });
   it(
     "로그인 성공은 제외하고 실패 요청만 제한합니다.",
     async () => {

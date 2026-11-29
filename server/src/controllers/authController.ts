@@ -1,4 +1,5 @@
-import { compare } from "bcryptjs";
+import { randomBytes } from "node:crypto";
+import { compare, hashSync } from "bcryptjs";
 import type {
   Request,
   Response,
@@ -13,6 +14,12 @@ interface LoginBody {
   email?: unknown;
   password?: unknown;
 }
+
+// 사용자 비밀번호와 같은 비용 계수로, 계정과 무관한 값을 한 번만 해시합니다.
+const DUMMY_PASSWORD_HASH = hashSync(randomBytes(32).toString("hex"), 12);
+const INVALID_CREDENTIALS = {
+  message: "이메일 또는 비밀번호가 올바르지 않습니다.",
+};
 
 export async function login(
   request: Request<
@@ -105,10 +112,14 @@ export async function login(
     }).select("+passwordHash");
 
     if (!user) {
-      return response.status(401).json({
-        code: "LOGIN_EMAIL_NOT_FOUND",
-        message: "가입되지 않은 이메일입니다.",
-      });
+      try {
+        await compare(password, DUMMY_PASSWORD_HASH);
+      } catch (error) {
+        // 더미 비교의 실패로 계정 유무에 따라 서버 오류가 달라지지 않게 합니다.
+        console.error("Failed to compare dummy login hash", error);
+      }
+
+      return response.status(401).json(INVALID_CREDENTIALS);
     }
 
     const isPasswordCorrect =
@@ -118,10 +129,7 @@ export async function login(
       );
 
     if (!isPasswordCorrect) {
-      return response.status(401).json({
-        message:
-          "이메일 또는 비밀번호가 올바르지 않습니다.",
-      });
+      return response.status(401).json(INVALID_CREDENTIALS);
     }
 
     issueAuthCookie(response, user._id.toString(), user.tokenVersion ?? 0);

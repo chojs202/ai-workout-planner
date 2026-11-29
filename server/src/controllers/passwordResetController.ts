@@ -131,9 +131,7 @@ export async function requestPasswordReset(
 
         // 가입되지 않은 이메일에는 인증코드를 발급하지 않습니다.
         if (!user) {
-            return response.status(404).json({
-                code: "PASSWORD_RESET_EMAIL_NOT_FOUND",
-            });
+            return acceptedEmailRequest(response);
         }
 
         const userId = user._id.toString();
