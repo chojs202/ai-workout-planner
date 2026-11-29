@@ -5,6 +5,7 @@ export default defineConfig({
         exclude: [
             "dist/**",
             "node_modules/**",
+            "tests/integration/**",
         ],
     },
 });
