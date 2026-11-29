@@ -98,23 +98,6 @@ export async function login(
       translationKey = "loginInvalidRequest";
     } else if (response.status === 401) {
       translationKey = "loginInvalidCredentials";
-
-      let errorData: unknown;
-
-      try {
-        errorData = await response.json();
-      } catch {
-        errorData = undefined;
-      }
-
-      if (isRecord(errorData)) {
-        if (errorData.code === "LOGIN_EMAIL_NOT_FOUND") {
-          translationKey = "loginEmailNotFound";
-        } else if (errorData.code === "LOGIN_INVALID_PASSWORD") {
-          translationKey = "loginInvalidPassword";
-        }
-      }
-
     } else if (response.status === 429) {
       translationKey = "tooManyRequests";
     } else if (response.status >= 500) {
