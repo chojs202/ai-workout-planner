@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   AuthRequestError,
@@ -34,10 +34,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [isAuthRetrying, setIsAuthRetrying] = useState(false);
   const [authErrorKey, setAuthErrorKey] = useState<TranslationKey | null>(null);
+  const authGeneration = useRef(0);
+  const recheckPromise = useRef<Promise<void> | null>(null);
 
   const authErrorMessage = authErrorKey ? t(authErrorKey) : "";
 
   function setUser(nextUser: User | null): void {
+    authGeneration.current += 1;
+    recheckPromise.current = null;
     setUserState(nextUser);
     setAuthErrorKey(null);
   }
@@ -49,6 +53,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
     if (!shouldApply()) {
       return;
     }
+    const generation = authGeneration.current;
+    const mayApply = () => shouldApply() && authGeneration.current === generation;
 
     if (showFullScreenLoading) {
       setIsAuthLoading(true);
@@ -60,12 +66,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
     try {
       const result = await getCurrentUser();
 
-      if (shouldApply()) {
+      if (mayApply()) {
         setUserState(result.user);
         setAuthErrorKey(null);
       }
     } catch (error) {
-      if (!shouldApply()) {
+      if (!mayApply()) {
         return;
       }
 
@@ -103,8 +109,27 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   useEffect(() => {
     function handleAuthExpired(): void {
-      setUserState(null);
-      setAuthErrorKey(null);
+      if (recheckPromise.current) return;
+      const generation = authGeneration.current;
+      const recheck = (async () => {
+        try {
+          const result = await getCurrentUser();
+          if (authGeneration.current === generation) setUserState(result.user);
+        } catch (error) {
+          if (authGeneration.current !== generation) return;
+          if (error instanceof AuthStatusError && error.status === 401) {
+            setUserState(null);
+            setAuthErrorKey(null);
+          } else {
+            setAuthErrorKey(error instanceof AuthRequestError
+              ? error.translationKey : "authCheckFailed");
+          }
+        }
+      })();
+      recheckPromise.current = recheck;
+      void recheck.finally(() => {
+        if (recheckPromise.current === recheck) recheckPromise.current = null;
+      });
     }
 
     window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);

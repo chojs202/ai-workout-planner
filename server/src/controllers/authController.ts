@@ -3,7 +3,7 @@ import type {
   Request,
   Response,
 } from "express";
-import jwt from "jsonwebtoken";
+import { issueAuthCookie } from "../utils/authCookie.js";
 import { User } from "../models/User.js";
 import type {
   AuthenticatedLocals,
@@ -124,32 +124,7 @@ export async function login(
       });
     }
 
-    const token = jwt.sign(
-      {
-        tokenVersion: user.tokenVersion ?? 0,
-      },
-      jwtSecret,
-      {
-        subject: user._id.toString(),
-        expiresIn: "1d",
-        algorithm: "HS256",
-      },
-    );
-
-    response.cookie(
-      "auth_token",
-      token,
-      {
-        httpOnly: true,
-        secure:
-          process.env.NODE_ENV ===
-          "production",
-        sameSite: "lax",
-        maxAge:
-          24 * 60 * 60 * 1000,
-        path: "/",
-      },
-    );
+    issueAuthCookie(response, user._id.toString(), user.tokenVersion ?? 0);
 
     return response.status(200).json({
       user: {
