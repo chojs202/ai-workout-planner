@@ -8,6 +8,7 @@ import { User } from "../models/User.js";
 
 export interface AuthenticatedLocals {
   userId: string;
+  tokenVersion: number;
 }
 
 function isRecord(
@@ -78,6 +79,7 @@ export async function requireAuth(
     }
 
     response.locals.userId = user._id.toString();
+    response.locals.tokenVersion = decodedToken.tokenVersion;
   } catch (error) {
     if (error instanceof jwt.JsonWebTokenError) {
       return response.status(401).json({

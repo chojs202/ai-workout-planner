@@ -9,6 +9,13 @@ import type {
 } from "../middleware/requireAuth.js";
 import { Routine } from "../models/Routine.js";
 import { Workout } from "../models/Workout.js";
+import { issueAuthCookie } from "../utils/authCookie.js";
+
+function versionFilter(tokenVersion: number) {
+  return tokenVersion === 0
+    ? { $or: [{ tokenVersion: 0 }, { tokenVersion: { $exists: false } }] }
+    : { tokenVersion };
+}
 
 
 interface CreateUserBody {
@@ -308,8 +315,24 @@ export async function changePassword(
       });
     }
 
-    user.passwordHash = await hash(newPassword, 12);
-    await user.save();
+    const updatedUser = await User.findOneAndUpdate(
+      {
+        _id: user._id,
+        passwordHash: user.passwordHash,
+        ...versionFilter(response.locals.tokenVersion),
+      },
+      {
+        $set: { passwordHash: await hash(newPassword, 12) },
+        $inc: { tokenVersion: 1 },
+      },
+      { new: true, runValidators: true },
+    );
+    if (!updatedUser) {
+      return response.status(409).json({
+        message: "계정 정보가 변경되었습니다. 새로고침 후 다시 시도해주세요.",
+      });
+    }
+    issueAuthCookie(response, updatedUser._id.toString(), updatedUser.tokenVersion);
 
     return response.status(200).json({
       message: "비밀번호가 변경되었습니다.",
@@ -481,10 +504,16 @@ export async function updateUserProfile(
       {
         _id: user._id,
         passwordHash: user.passwordHash,
+        ...(currentPassword !== undefined
+          ? versionFilter(response.locals.tokenVersion)
+          : {}),
       },
-      {
-        $set: changes,
-      },
+      currentPassword !== undefined
+        ? {
+            $set: changes,
+            $inc: { tokenVersion: 1 },
+          }
+        : { $set: changes },
       {
         new: true,
         runValidators: true,
@@ -496,6 +525,10 @@ export async function updateUserProfile(
         message:
           "계정 정보가 변경되었습니다. 새로고침 후 다시 시도해주세요.",
       });
+    }
+
+    if (currentPassword !== undefined) {
+      issueAuthCookie(response, updatedUser._id.toString(), updatedUser.tokenVersion);
     }
 
     return response.status(200).json({
