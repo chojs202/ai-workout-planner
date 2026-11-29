@@ -1,4 +1,6 @@
 export const koTranslations = {
+    editConflictReload: "다른 곳에서 변경된 내용이 있어 저장하지 못했습니다. 새로고침해 최신 내용을 확인한 뒤 다시 편집하세요.",
+    reloadLatest: "최신 내용 새로고침",
     language: "언어",
     mainNavigation: "주요 메뉴",
     calendar: "달력",

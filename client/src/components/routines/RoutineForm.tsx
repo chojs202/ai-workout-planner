@@ -1299,7 +1299,7 @@ function RoutineForm({
     } catch (error) {
       if (error instanceof ApiRequestError) {
         setErrorMessage({
-          translationKey: error.translationKey,
+          translationKey: error.status === 409 ? "editConflictReload" : error.translationKey,
         });
       } else if (error instanceof Error) {
         setErrorMessage({
@@ -2190,6 +2190,9 @@ function RoutineForm({
             {errorMessage && (
               <ErrorMessage role="alert">
                 {renderRoutineFormMessage(errorMessage)}
+                {"translationKey" in errorMessage && errorMessage.translationKey === "editConflictReload" && (
+                  <button type="button" onClick={() => window.location.reload()}>{t("reloadLatest")}</button>
+                )}
               </ErrorMessage>
             )}
 

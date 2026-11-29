@@ -78,7 +78,7 @@ export function formDataToCreateRequest(
 
 export function formDataToUpdateRequest(
   formData: RoutineFormData,
-): UpdateRoutineRequest {
+): Omit<UpdateRoutineRequest, "expectedUpdatedAt"> {
   return {
     name: formData.name,
     goal: formData.goal,

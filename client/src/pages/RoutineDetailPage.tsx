@@ -825,7 +825,7 @@ function getRoutineDetailError(
 ): RoutineDetailMessage {
   if (error instanceof ApiRequestError) {
     return {
-      translationKey: error.translationKey,
+      translationKey: error.status === 409 ? "editConflictReload" : error.translationKey,
     };
   }
   if (error instanceof Error) {
@@ -1342,6 +1342,9 @@ function ExerciseEditor({
           {"translationKey" in saveError
             ? t(saveError.translationKey)
             : saveError.message}
+          {"translationKey" in saveError && saveError.translationKey === "editConflictReload" && (
+            <button type="button" onClick={() => window.location.reload()}>{t("reloadLatest")}</button>
+          )}
         </EditorError>
       )}
       <DialogActions>
@@ -1538,6 +1541,7 @@ function RoutineDetailPage() {
     if (!sameExercise(latestExercise, original))
       throw new Error(detailCopy.conflict);
     const payload: UpdateRoutineRequest = {
+      expectedUpdatedAt: latest.updatedAt,
       name: latest.name,
       goal: latest.goal,
       experienceLevel: latest.experienceLevel,

@@ -344,6 +344,82 @@ describe("MongoDB integration: account deletion", () => {
 });
 
 describe("MongoDB integration: workouts", () => {
+  it("rejects a stale routine edit and preserves the newer edit", async () => {
+    const user = await createUser();
+    const { routine } = await createRoutine(user._id);
+    const path = `/api/routines/${routine._id}`;
+    const auth = cookie(user._id.toString());
+    const firstRead = (await request(app).get(path).set("Cookie", auth)).body.routine;
+    const secondRead = (await request(app).get(path).set("Cookie", auth)).body.routine;
+    const { id: _firstId, userId: _firstUserId, createdAt: _firstCreatedAt, updatedAt: _firstUpdatedAt, ...firstInput } = firstRead;
+    const { id: _secondId, userId: _secondUserId, createdAt: _secondCreatedAt, updatedAt: _secondUpdatedAt, ...secondInput } = secondRead;
+    expect((await request(app).put(path).set("Cookie", auth).send({ ...firstInput, name: "first edit", expectedUpdatedAt: firstRead.updatedAt })).status).toBe(200);
+    expect((await request(app).put(path).set("Cookie", auth).send({ ...secondInput, name: "second edit", expectedUpdatedAt: secondRead.updatedAt })).status).toBe(409);
+    expect((await Routine.findById(routine._id))?.name).toBe("first edit");
+  });
+
+  it("requires a routine version and retains owner-only access", async () => {
+    const owner = await createUser();
+    const other = await createUser();
+    const { routine } = await createRoutine(owner._id);
+    const path = `/api/routines/${routine._id}`;
+    const read = (await request(app).get(path).set("Cookie", cookie(owner._id.toString()))).body.routine;
+    const { id: _id, userId: _userId, createdAt: _createdAt, updatedAt: _updatedAt, ...input } = read;
+    expect((await request(app).put(path).set("Cookie", cookie(owner._id.toString())).send(input)).status).toBe(400);
+    expect((await request(app).put(path).set("Cookie", cookie(other._id.toString())).send({
+      ...input, expectedUpdatedAt: read.updatedAt,
+    })).status).toBe(404);
+    expect((await Routine.findById(routine._id))?.name).toBe(routine.name);
+  });
+
+  it("rejects a stale completed-workout note edit and preserves the newer set", async () => {
+    const user = await createUser();
+    const { workoutId, exerciseId } = await createWorkout(user);
+    const auth = cookie(user._id.toString());
+    const path = `/api/workouts/${workoutId}`;
+    expect((await request(app).post(`${path}/complete`).set("Cookie", auth).send({})).status).toBe(200);
+    const firstRead = (await request(app).get(path).set("Cookie", auth)).body.workout;
+    const secondRead = (await request(app).get(path).set("Cookie", auth)).body.workout;
+    expect(firstRead.updatedAt).toBe(secondRead.updatedAt);
+    expect((await request(app).patch(`${path}/sets`).set("Cookie", auth).send({
+      routineExerciseId: exerciseId, setNumber: 1, actualReps: 11, actualWeightKg: 25, isCompleted: true,
+      expectedUpdatedAt: firstRead.updatedAt,
+    })).status).toBe(200);
+    const staleSets = secondRead.exercises.flatMap((exercise: { routineExerciseId: string; sets: Array<{ setNumber: number; actualReps: number | null; actualWeightKg: number | null; isCompleted: boolean }> }) =>
+      exercise.sets.map((set) => ({ routineExerciseId: exercise.routineExerciseId, ...set,
+        targetReps: undefined, targetWeightKg: undefined })));
+    expect((await request(app).patch(path).set("Cookie", auth).send({
+      notes: "second request note", sets: staleSets, deletedExerciseIds: [], deletedSets: [],
+      expectedUpdatedAt: secondRead.updatedAt,
+    })).status).toBe(409);
+    const saved = await Workout.findById(workoutId);
+    expect(saved?.notes).not.toBe("second request note");
+    expect(saved?.exercises[0]?.sets[0]?.actualReps).toBe(11);
+  });
+
+  it("saves notes without rewriting sets and rejects a stale set edit", async () => {
+    const user = await createUser();
+    const { workoutId, exerciseId } = await createWorkout(user);
+    const auth = cookie(user._id.toString());
+    const path = `/api/workouts/${workoutId}`;
+    expect((await request(app).post(`${path}/complete`).set("Cookie", auth).send({})).status).toBe(200);
+    const before = (await request(app).get(path).set("Cookie", auth)).body.workout;
+    const notes = await request(app).patch(path).set("Cookie", auth).send({
+      notes: "new note", sets: [], deletedExerciseIds: [], deletedSets: [],
+      exerciseUpdates: [], expectedUpdatedAt: before.updatedAt,
+    });
+    expect(notes.status).toBe(200);
+    expect(notes.body.workout.updatedAt).not.toBe(before.updatedAt);
+    const staleSet = await request(app).patch(`${path}/sets`).set("Cookie", auth).send({
+      routineExerciseId: exerciseId, setNumber: 1, actualReps: 12, actualWeightKg: 30,
+      isCompleted: true, expectedUpdatedAt: before.updatedAt,
+    });
+    expect(staleSet.status).toBe(409);
+    const saved = await Workout.findById(workoutId);
+    expect(saved?.notes).toBe("new note");
+    expect(saved?.exercises[0]?.sets[0]?.actualReps).toBeNull();
+  });
+
   it("copies planned sets and retains the snapshot after the original routine changes", async () => {
     const user = await createUser();
     const { routine, workoutId } = await createWorkout(user);

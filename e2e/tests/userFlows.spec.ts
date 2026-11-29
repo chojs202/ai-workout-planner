@@ -71,6 +71,40 @@ test("create, edit, and reload a manual routine", async ({ page, account }) => {
     .toBe(`${routineName} edited`);
 });
 
+test("two browsers cannot silently overwrite the same routine edit", async ({ page, browser, account }) => {
+  const userId = await account.seedUser();
+  const routine = await account.seedRoutine(userId, "Shared routine");
+  const secondContext = await browser.newContext();
+  try {
+    await secondContext.route("**/*", (route) => {
+      const origin = new URL(route.request().url()).origin;
+      return origin === E2E_WEB_ORIGIN || origin === E2E_API_ORIGIN
+        ? route.continue() : route.abort();
+    });
+    await secondContext.addInitScript(() => localStorage.setItem("ai-workout-language", "en"));
+    const secondPage = await secondContext.newPage();
+    await login(page, account.email, account.password);
+    await login(secondPage, account.email, account.password);
+    await page.goto(`/routines/${routine.routineId}/edit`);
+    await secondPage.goto(`/routines/${routine.routineId}/edit`);
+    await expect(page.getByLabel("Routine name")).toHaveValue("Shared routine");
+    await expect(secondPage.getByLabel("Routine name")).toHaveValue("Shared routine");
+    await page.getByLabel("Routine name").fill("First browser edit");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page).toHaveURL(`${E2E_WEB_ORIGIN}/routines/${routine.routineId}`);
+    await secondPage.getByLabel("Routine name").fill("Second browser edit");
+    await secondPage.getByRole("button", { name: "Save changes" }).click();
+    await expect(secondPage.getByRole("alert")).toContainText("This content changed elsewhere");
+    await expect(secondPage.getByRole("button", { name: "Reload latest version" })).toBeVisible();
+    expect((await account.db.collection("routines").findOne({ name: "First browser edit" }))?.userId.toString())
+      .toBe(userId);
+    expect(await account.db.collection("routines").countDocuments({ name: "Second browser edit" }))
+      .toBe(0);
+  } finally {
+    await secondContext.close();
+  }
+});
+
 test("start a workout, record and undo a set, then finish", async ({ page, account }) => {
   const userId = await account.seedUser();
   const routine = await account.seedRoutine(userId, "Workout routine");

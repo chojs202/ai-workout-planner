@@ -38,6 +38,7 @@ let workout: ReturnType<typeof makeWorkout>;
 function patchSet(actualReps: number | null, isCompleted: boolean, actualWeightKg: number | null = 20) {
     return request(app).patch(path + "/sets").set("Cookie", cookie).send({
         routineExerciseId: "press", setNumber: 1, actualReps, actualWeightKg, isCompleted,
+        expectedUpdatedAt: time.toISOString(),
     });
 }
 beforeEach(() => {
@@ -47,6 +48,7 @@ beforeEach(() => {
         select: () => ({ lean: async () => ({ _id: userId, tokenVersion: 0 }) }),
     } as never);
     vi.spyOn(Workout, "findOne").mockResolvedValue(workout);
+    vi.spyOn(Workout, "findOneAndUpdate").mockResolvedValue(workout);
     vi.spyOn(workout, "save").mockResolvedValue(workout);
 });
 afterEach(() => {
@@ -115,7 +117,7 @@ it("preserves flags on single-set and legacy metadata edits; recomputes only cha
         routineExerciseId: "press", setNumber: s.setNumber, actualWeightKg: null,
         actualReps: s.actualReps, isCompleted: s.isCompleted,
     }));
-    await request(app).patch(path).set("Cookie", cookie).send({ sets, notes: "updated" }).expect(200);
+    await request(app).patch(path).set("Cookie", cookie).send({ sets, notes: "updated", expectedUpdatedAt: time.toISOString() }).expect(200);
     expect(workout.exercises[0].sets.map((s) => s.isCompleted)).toEqual([false, true, true]);
     await patchSet(11, false).expect(200);
     expect(workout.exercises[0].sets[0].isCompleted).toBe(true);
@@ -128,6 +130,7 @@ it.each([0, null])("preserves a historical completion with %s reps and rejects a
     workout.exercises[0].sets = [makeSet(1, reps, true), makeSet(2, reps, false)];
     const send = (completeSecond: boolean) => request(app).patch(path).set("Cookie", cookie).send({
         notes: "notes only",
+        expectedUpdatedAt: time.toISOString(),
         sets: [true, completeSecond].map((isCompleted, index) => ({
             routineExerciseId: "press", setNumber: index + 1, actualReps: reps, actualWeightKg: 0, isCompleted,
         })),

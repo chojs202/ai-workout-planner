@@ -45,6 +45,7 @@ export const updateWorkoutSetSchema = z
       .max(1000, "실제 중량은 1000kg 이하여야 합니다.")
       .nullable(),
     isCompleted: z.boolean(),
+    expectedUpdatedAt: z.string().datetime().optional(),
   })
   .strict(); // Completion also depends on the stored set (including historical records).
 export const completeWorkoutSchema = z
@@ -130,7 +131,7 @@ export const updateCompletedWorkoutSchema = z
       .default([]),
     exerciseUpdates: z.array(workoutExerciseUpdateSchema).max(100).optional(),
     workoutDate: workoutDateSchema.optional(),
-    expectedUpdatedAt: z.string().datetime().optional(),
+    expectedUpdatedAt: z.string().datetime(),
     deletedSets: z
       .array(deletedWorkoutSetSchema)
       .max(500, "한 번에 삭제할 수 있는 세트가 너무 많습니다.")
@@ -144,13 +145,6 @@ export const updateCompletedWorkoutSchema = z
           code: "custom",
           path: ["exerciseUpdates"],
           message: "종목 수정과 기존 세트 요청을 함께 보낼 수 없습니다.",
-        });
-      }
-      if (!data.expectedUpdatedAt) {
-        context.addIssue({
-          code: "custom",
-          path: ["expectedUpdatedAt"],
-          message: "기록 버전이 필요합니다.",
         });
       }
       const ids = new Set<string>();

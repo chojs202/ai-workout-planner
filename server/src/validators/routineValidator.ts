@@ -128,6 +128,7 @@ export const updateRoutineSchema = createRoutineSchema
     days: true,
   })
   .extend({
+    expectedUpdatedAt: z.string().datetime(),
     days: z
       .array(updateRoutineDaySchema)
       .min(1, "운동일을 하나 이상 입력해야 합니다."),
