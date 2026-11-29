@@ -30,6 +30,16 @@ function matchesVersion(filter: Record<string, unknown>) {
   if ("tokenVersion" in filter) return filter.tokenVersion === tokenVersion;
   return !("$or" in filter) || tokenVersion === undefined || tokenVersion === 0;
 }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+function firstSetCookie(headers: Record<string, string>): string {
+  const cookies: unknown = headers["set-cookie"];
+  if (!Array.isArray(cookies) || typeof cookies[0] !== "string") {
+    throw new Error("Expected a Set-Cookie header");
+  }
+  return cookies[0].split(";")[0];
+}
 beforeEach(async () => {
   vi.stubEnv("JWT_SECRET", secret);
   passwordHash = await hash(oldPassword, 4);
@@ -44,14 +54,19 @@ beforeEach(async () => {
     then: (resolve: (value: unknown) => unknown) => Promise.resolve(readUser()).then(resolve),
   }) as never);
   findOneAndUpdate = vi.spyOn(User, "findOneAndUpdate").mockImplementation(
-    async (filter: Record<string, unknown>, update: Record<string, unknown>) => {
-      if (filter.passwordHash !== passwordHash || !matchesVersion(filter)) return null;
+    (filter?: unknown, update?: unknown) => {
+      if (!isRecord(filter) || !isRecord(update)) {
+        throw new Error("Expected a conditional user update");
+      }
+      if (filter.passwordHash !== passwordHash || !matchesVersion(filter)) {
+        return Promise.resolve(null) as never;
+      }
       const changes = update.$set as { passwordHash?: string; name?: string };
       if (changes.passwordHash) passwordHash = changes.passwordHash;
       if (changes.name) name = changes.name;
       if (update.$inc) tokenVersion = (tokenVersion ?? 0) + 1;
       updateCount += 1;
-      return readUser();
+      return Promise.resolve(readUser()) as never;
     },
   );
 });
@@ -69,7 +84,7 @@ it.each([
   expect(tokenVersion).toBe(1);
   expect(name).toBe(expectedName);
   expect(changed.headers["set-cookie"]).toBeDefined();
-  const issued = (changed.headers["set-cookie"] as string[])[0].split(";")[0];
+  const issued = firstSetCookie(changed.headers);
   expect(jwt.verify(issued.slice("auth_token=".length), secret)).toMatchObject({ sub: userId, tokenVersion: 1 });
   await request(app).get("/api/auth/me").set("Cookie", issued).expect(200);
   await request(app).get("/api/auth/me").set("Cookie", before).expect(401);
@@ -133,16 +148,16 @@ it("rejects a reset code issued before the password changed", async () => {
 it("rejects a reset token issued before the password changed", async () => {
   await request(app).patch("/api/users/me").set("Cookie", cookie())
     .send({ currentPassword: oldPassword, newPassword }).expect(200);
-  vi.spyOn(User, "findOne").mockImplementation((filter: Record<string, unknown>) => {
-    if ("email" in filter) return { select: () => ({ lean: async () => readUser() }) } as never;
+  vi.spyOn(User, "findOne").mockImplementation((filter?: unknown) => {
+    if (isRecord(filter) && "email" in filter) return { select: () => ({ lean: async () => readUser() }) } as never;
     return { select: () => ({ session: () => ({ lean: async () => null }) }) } as never;
   });
   vi.spyOn(PasswordReset, "exists").mockResolvedValue({ _id: userId } as never);
   vi.spyOn(PasswordReset, "findOneAndDelete").mockResolvedValue({
     issuedTokenVersion: 0,
   } as never);
-  vi.spyOn(mongoose.connection, "transaction").mockImplementation(async (callback: never) =>
-    (callback as (session: object) => Promise<unknown>)({}) as never);
+  vi.spyOn(mongoose.connection, "transaction").mockImplementation(async (callback) =>
+    callback({} as never));
   const response = await request(app).post("/api/auth/password-reset/complete").send({
     email: "person@example.com",
     resetToken: "a".repeat(64),
@@ -162,6 +177,6 @@ it("does not authorize a delayed login token issued from the old password snapsh
     .send({ currentPassword: oldPassword, newPassword }).expect(200);
   const delayedLogin = await request(app).post("/api/auth/login")
     .send({ email: "person@example.com", password: oldPassword }).expect(200);
-  const oldCookie = (delayedLogin.headers["set-cookie"] as string[])[0].split(";")[0];
+  const oldCookie = firstSetCookie(delayedLogin.headers);
   await request(app).get("/api/auth/me").set("Cookie", oldCookie).expect(401);
 });

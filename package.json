@@ -9,6 +9,7 @@
     "server"
   ],
   "scripts": {
+    "typecheck": "npm run typecheck --workspace=client && npm run typecheck --workspace=server",
     "dev:client": "npm run dev --workspace client",
     "dev:server": "npm run dev --workspace server",
     "build": "npm run build --workspace client && npm run build --workspace server",

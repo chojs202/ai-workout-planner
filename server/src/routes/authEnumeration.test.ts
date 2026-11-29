@@ -41,9 +41,19 @@ const password = "CorrectPassword123!";
 const user = { _id: { toString: () => userId }, email: registered, name: "Person", tokenVersion: 0 };
 
 function resetLookup(found: boolean) {
-  vi.spyOn(User, "findOne").mockImplementation((filter: { email: string }) => ({
-    select: () => ({ lean: async () => filter.email === registered && found ? user : null }),
+  vi.spyOn(User, "findOne").mockImplementation((filter?: unknown) => ({
+    select: () => ({ lean: async () =>
+      filter !== null && typeof filter === "object" && "email" in filter &&
+      filter.email === registered && found ? user : null }),
   }) as never);
+}
+
+function firstSetCookie(headers: Record<string, string>): string {
+  const cookies: unknown = headers["set-cookie"];
+  if (!Array.isArray(cookies) || typeof cookies[0] !== "string") {
+    throw new Error("Expected a Set-Cookie header");
+  }
+  return cookies[0];
 }
 
 beforeEach(() => {
@@ -59,8 +69,10 @@ afterEach(() => {
 
 it("returns the identical 401 body and performs bcrypt for both login failures", async () => {
   const realHash = await hash(password, 12);
-  vi.spyOn(User, "findOne").mockImplementation((filter: { email: string }) => ({
-    select: async () => filter.email === registered ? { ...user, passwordHash: realHash } : null,
+  vi.spyOn(User, "findOne").mockImplementation((filter?: unknown) => ({
+    select: async () =>
+      filter !== null && typeof filter === "object" && "email" in filter &&
+      filter.email === registered ? { ...user, passwordHash: realHash } : null,
   }) as never);
 
   const unknown = await request(app).post("/login").send({ email: missing, password }).expect(401);
@@ -92,7 +104,7 @@ it("preserves a successful login and rejects malformed email before lookup", asy
   expect(lookup).not.toHaveBeenCalled();
   const success = await request(app).post("/login").send({ email: registered, password }).expect(200);
   expect(success.body.user).toEqual({ id: userId, email: registered, name: "Person" });
-  const cookie = (success.headers["set-cookie"] as string[])[0];
+  const cookie = firstSetCookie(success.headers);
   expect(jwt.verify(cookie.split(";")[0].slice("auth_token=".length), "enumeration-test-secret"))
     .toMatchObject({ sub: userId, tokenVersion: 0 });
 });
@@ -194,18 +206,18 @@ it("retains reset completion and invalidates the old JWT after a successful pass
   vi.spyOn(User, "findById").mockReturnValue({
     select: () => ({ lean: async () => ({ ...user, tokenVersion: version }) }),
   } as never);
-  vi.spyOn(User, "findOne").mockImplementation((filter: { email?: string }) => ({
-    select: () => filter.email
+  vi.spyOn(User, "findOne").mockImplementation((filter?: unknown) => ({
+    select: () => filter !== null && typeof filter === "object" && "email" in filter
       ? { lean: async () => user }
       : { session: () => ({ lean: async () => ({ ...user, passwordHash: oldHash }) }) },
   }) as never);
   vi.spyOn(PasswordReset, "exists").mockResolvedValue({ _id: "reset-id" } as never);
   vi.spyOn(PasswordReset, "findOneAndDelete").mockResolvedValue({ issuedTokenVersion: 0 } as never);
-  vi.spyOn(mongoose.connection, "transaction").mockImplementation(async (callback: never) =>
-    (callback as (session: object) => Promise<unknown>)({}) as never);
-  const update = vi.spyOn(User, "updateOne").mockImplementation(async () => {
+  vi.spyOn(mongoose.connection, "transaction").mockImplementation(async (callback) =>
+    callback({} as never));
+  const update = vi.spyOn(User, "updateOne").mockImplementation(() => {
     version += 1;
-    return { modifiedCount: 1 } as never;
+    return Promise.resolve({ modifiedCount: 1 }) as never;
   });
   await request(app).get("/me").set("Cookie", oldCookie).expect(200);
   const result = await request(app).post("/complete").send({
