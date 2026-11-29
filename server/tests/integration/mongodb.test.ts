@@ -65,6 +65,15 @@ async function createUser(email = `${randomUUID()}@example.test`) {
   return User.create({ email, passwordHash: await hash(oldPassword, 12), name: "Tester" });
 }
 
+async function createPasswordReset(userId: mongoose.Types.ObjectId) {
+  const now = new Date();
+  return PasswordReset.create({
+    userId, codeHash: "test-code-hash", codeExpiresAt: new Date(now.getTime() + 180_000),
+    attempts: 0, lastSentAt: now, resetTokenHash: null, resetTokenExpiresAt: null,
+    deleteAfter: new Date(now.getTime() + 600_000), issuedTokenVersion: 0,
+  });
+}
+
 async function createRoutine(userId: mongoose.Types.ObjectId) {
   const dayId = randomUUID();
   const exerciseId = randomUUID();
@@ -313,25 +322,30 @@ describe("MongoDB integration: password reset", () => {
 });
 
 describe("MongoDB integration: account deletion", () => {
-  it("deletes only the owner's User, Routine, and Workout records", async () => {
+  it("deletes only the owner's User, Routine, Workout, and PasswordReset records", async () => {
     const owner = await createUser();
     const other = await createUser();
     await createWorkout(owner);
     await createWorkout(other);
+    await createPasswordReset(owner._id);
+    await createPasswordReset(other._id);
     const removed = await request(app).delete("/api/users/me")
       .set("Cookie", cookie(owner._id.toString())).send({ currentPassword: oldPassword });
     expect(removed.status).toBe(200);
     expect(await User.exists({ _id: owner._id })).toBeNull();
     expect(await Routine.countDocuments({ userId: owner._id })).toBe(0);
     expect(await Workout.countDocuments({ userId: owner._id })).toBe(0);
+    expect(await PasswordReset.countDocuments({ userId: owner._id })).toBe(0);
     expect(await User.exists({ _id: other._id })).not.toBeNull();
     expect(await Routine.countDocuments({ userId: other._id })).toBe(1);
     expect(await Workout.countDocuments({ userId: other._id })).toBe(1);
+    expect(await PasswordReset.countDocuments({ userId: other._id })).toBe(1);
   });
 
   it("rolls back a deleted user when routine deletion fails inside the transaction", async () => {
     const user = await createUser();
     await createWorkout(user);
+    await createPasswordReset(user._id);
     const removeRoutines = vi.spyOn(Routine, "deleteMany").mockRejectedValueOnce(new Error("injected delete failure"));
     const failed = await request(app).delete("/api/users/me")
       .set("Cookie", cookie(user._id.toString())).send({ currentPassword: oldPassword });
@@ -340,6 +354,196 @@ describe("MongoDB integration: account deletion", () => {
     expect(await User.exists({ _id: user._id })).not.toBeNull();
     expect(await Routine.countDocuments({ userId: user._id })).toBe(1);
     expect(await Workout.countDocuments({ userId: user._id })).toBe(1);
+    expect(await PasswordReset.countDocuments({ userId: user._id })).toBe(1);
+  });
+
+  it("rolls back all four collections when PasswordReset deletion fails", async () => {
+    const user = await createUser();
+    await createWorkout(user);
+    await createPasswordReset(user._id);
+    const removeResets = vi.spyOn(PasswordReset, "deleteMany").mockRejectedValueOnce(new Error("injected reset deletion failure"));
+    const failed = await request(app).delete("/api/users/me")
+      .set("Cookie", cookie(user._id.toString())).send({ currentPassword: oldPassword });
+    removeResets.mockRestore();
+    expect(failed.status).toBe(500);
+    expect(await User.exists({ _id: user._id })).not.toBeNull();
+    expect(await Routine.countDocuments({ userId: user._id })).toBe(1);
+    expect(await Workout.countDocuments({ userId: user._id })).toBe(1);
+    expect(await PasswordReset.countDocuments({ userId: user._id })).toBe(1);
+  });
+});
+
+describe("MongoDB integration: routine validation", () => {
+  function routineInput() {
+    const set = { setNumber: 1, targetReps: 8, targetWeightKg: 20 };
+    const exercise = (name: string) => ({
+      name, muscleGroups: ["chest"], restSeconds: 60, notes: "",
+      sets: [{ ...set }],
+    });
+    return {
+      name: "Validated routine", goal: "strength", experienceLevel: "beginner",
+      weeklyFrequency: 1, sessionDurationMinutes: 30, location: "gym",
+      days: [{ dayNumber: 1, name: "Day 1", targetMuscleGroups: ["chest"],
+        exercises: [exercise("Bench press"), exercise("Incline press")] }],
+    };
+  }
+
+  it("rejects supplied duplicate day IDs on creation; a direct model write can still store them", async () => {
+    const user = await createUser();
+    const input = routineInput();
+    input.weeklyFrequency = 2;
+    const dayId = randomUUID();
+    const days = [
+      { ...input.days[0], id: dayId, dayNumber: 1, name: "First day" },
+      { ...input.days[0], id: dayId, dayNumber: 2, name: "Second day" },
+    ];
+    const rejected = await request(app).post("/api/routines/")
+      .set("Cookie", cookie(user._id.toString())).send({ ...input, days });
+    expect(rejected.status).toBe(400);
+    expect(await Routine.countDocuments({ userId: user._id })).toBe(0);
+    const exerciseId = randomUUID();
+    const duplicateExercises = input.days[0].exercises.map((exercise) => ({ ...exercise, id: exerciseId }));
+    const rejectedExercises = await request(app).post("/api/routines/")
+      .set("Cookie", cookie(user._id.toString())).send({
+        ...input, days: [{ ...input.days[0], exercises: duplicateExercises }],
+      });
+    expect(rejectedExercises.status).toBe(400);
+    expect(await Routine.countDocuments({ userId: user._id })).toBe(0);
+    const stored = await Routine.create({ userId: user._id, ...input, days });
+    expect(stored.days.map((day) => day.id)).toEqual([dayId, dayId]);
+    const started = await request(app).post("/api/workouts/")
+      .set("Cookie", cookie(user._id.toString()))
+      .send({ routineId: stored._id.toString(), routineDayId: dayId, workoutDate: date });
+    expect(started.status).toBe(201);
+    expect(started.body.workout.routineDayName).toBe("First day");
+  });
+
+  it("rejects duplicate day IDs on update and preserves the correct workout day", async () => {
+    const user = await createUser();
+    const input = routineInput();
+    input.weeklyFrequency = 2;
+    input.days.push({ ...input.days[0], dayNumber: 2, name: "Second day" });
+    const created = await request(app).post("/api/routines/")
+      .set("Cookie", cookie(user._id.toString())).send(input);
+    expect(created.status).toBe(201);
+    const { id, userId: _userId, createdAt: _createdAt, updatedAt, ...edit } = created.body.routine;
+    edit.days[1].id = edit.days[0].id;
+    const changed = await request(app).put(`/api/routines/${id}`)
+      .set("Cookie", cookie(user._id.toString()))
+      .send({ ...edit, expectedUpdatedAt: updatedAt });
+    expect(changed.status).toBe(400);
+    expect(changed.body.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "days.1.id" }),
+    ]));
+    const stored = await Routine.findById(id);
+    expect(stored?.updatedAt.toISOString()).toBe(updatedAt);
+    expect(stored?.days[0].id).not.toBe(stored?.days[1].id);
+    const started = await request(app).post("/api/workouts/")
+      .set("Cookie", cookie(user._id.toString()))
+      .send({ routineId: id, routineDayId: stored?.days[1].id, workoutDate: date });
+    expect(started.status).toBe(201);
+    expect(started.body.workout.routineDayName).toBe("Second day");
+  });
+
+  it("rejects duplicate exercise IDs within a day and preserves the correct set target", async () => {
+    const user = await createUser();
+    const created = await request(app).post("/api/routines/")
+      .set("Cookie", cookie(user._id.toString())).send(routineInput());
+    expect(created.status).toBe(201);
+    expect(created.body.routine.days[0].exercises[0].id)
+      .not.toBe(created.body.routine.days[0].exercises[1].id);
+    const { id, userId: _userId, createdAt: _createdAt, updatedAt, ...edit } = created.body.routine;
+    const duplicateId = edit.days[0].exercises[0].id;
+    edit.days[0].exercises[1].id = duplicateId;
+    const changed = await request(app).put(`/api/routines/${id}`)
+      .set("Cookie", cookie(user._id.toString()))
+      .send({ ...edit, expectedUpdatedAt: updatedAt });
+    expect(changed.status).toBe(400);
+    expect(changed.body.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "days.0.exercises.1.id" }),
+    ]));
+    const stored = await Routine.findById(id);
+    expect(stored?.updatedAt.toISOString()).toBe(updatedAt);
+    expect(stored?.days[0].exercises[0].id).not.toBe(stored?.days[0].exercises[1].id);
+    const started = await request(app).post("/api/workouts/")
+      .set("Cookie", cookie(user._id.toString()))
+      .send({ routineId: id, routineDayId: edit.days[0].id, workoutDate: date });
+    expect(started.status).toBe(201);
+    expect(started.body.workout.exercises.map((exercise: { routineExerciseId: string }) =>
+      exercise.routineExerciseId)).toEqual(stored?.days[0].exercises.map((exercise) => exercise.id));
+    const secondId = stored!.days[0].exercises[1].id;
+    const recorded = await request(app).patch(`/api/workouts/${started.body.workout.id}/sets`)
+      .set("Cookie", cookie(user._id.toString()))
+      .send({ routineExerciseId: secondId, setNumber: 1, actualReps: 9,
+        actualWeightKg: 20, isCompleted: true });
+    expect(recorded.status).toBe(200);
+    expect(recorded.body.workout.exercises.map((exercise: { sets: Array<{ actualReps: number | null }> }) =>
+      exercise.sets[0].actualReps)).toEqual([null, 9]);
+  });
+
+  it("allows the same exercise ID in different days and keeps each day addressable", async () => {
+    const user = await createUser();
+    const input = routineInput();
+    input.weeklyFrequency = 2;
+    input.days.push({ ...input.days[0], dayNumber: 2, name: "Second day" });
+    const created = await request(app).post("/api/routines/")
+      .set("Cookie", cookie(user._id.toString())).send(input);
+    expect(created.status).toBe(201);
+    expect(created.body.routine.days[0].id).not.toBe(created.body.routine.days[1].id);
+    const { id, userId: _userId, createdAt: _createdAt, updatedAt, ...edit } = created.body.routine;
+    edit.days[1].exercises[0].id = edit.days[0].exercises[0].id;
+    const changed = await request(app).put(`/api/routines/${id}`)
+      .set("Cookie", cookie(user._id.toString()))
+      .send({ ...edit, expectedUpdatedAt: updatedAt });
+    expect(changed.status).toBe(200);
+    const started = await request(app).post("/api/workouts/")
+      .set("Cookie", cookie(user._id.toString()))
+      .send({ routineId: id, routineDayId: edit.days[1].id, workoutDate: date });
+    expect(started.status).toBe(201);
+    expect(started.body.workout.routineDayName).toBe("Second day");
+    expect(started.body.workout.exercises[0].routineExerciseId).toBe(edit.days[0].exercises[0].id);
+  });
+
+  it("creates a normal routine and permits the same set number in different exercises", async () => {
+    const user = await createUser();
+    const result = await request(app).post("/api/routines/")
+      .set("Cookie", cookie(user._id.toString())).send(routineInput());
+    expect(result.status).toBe(201);
+    expect(result.body.routine.days[0].exercises.map((exercise: { sets: Array<{ setNumber: number }> }) =>
+      exercise.sets[0].setNumber)).toEqual([1, 1]);
+    expect(await Routine.countDocuments({ userId: user._id })).toBe(1);
+  });
+
+  it("rejects duplicate set numbers in one exercise during creation", async () => {
+    const user = await createUser();
+    const input = routineInput();
+    input.days[0].exercises[0].sets.push({ setNumber: 1, targetReps: 10, targetWeightKg: 25 });
+    const result = await request(app).post("/api/routines/")
+      .set("Cookie", cookie(user._id.toString())).send(input);
+    expect(result.status).toBe(400);
+    expect(result.body.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "days.0.exercises.0.sets.1.setNumber" }),
+    ]));
+    expect(await Routine.countDocuments({ userId: user._id })).toBe(0);
+  });
+
+  it("rejects duplicate set numbers during update without changing the stored routine", async () => {
+    const user = await createUser();
+    const created = await request(app).post("/api/routines/")
+      .set("Cookie", cookie(user._id.toString())).send(routineInput());
+    expect(created.status).toBe(201);
+    const { id, userId: _userId, createdAt: _createdAt, updatedAt, ...input } = created.body.routine;
+    input.days[0].exercises[0].sets.push({ setNumber: 1, targetReps: 10, targetWeightKg: 25 });
+    const result = await request(app).put(`/api/routines/${id}`)
+      .set("Cookie", cookie(user._id.toString()))
+      .send({ ...input, expectedUpdatedAt: updatedAt });
+    expect(result.status).toBe(400);
+    expect(result.body.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "days.0.exercises.0.sets.1.setNumber" }),
+    ]));
+    const saved = await Routine.findById(id);
+    expect(saved?.days[0].exercises[0].sets).toHaveLength(1);
+    expect(saved?.updatedAt.toISOString()).toBe(updatedAt);
   });
 });
 
