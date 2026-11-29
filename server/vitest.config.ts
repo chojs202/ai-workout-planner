@@ -6,6 +6,7 @@ export default defineConfig({
             "dist/**",
             "node_modules/**",
             "tests/integration/**",
+            "tests/e2e/**",
         ],
     },
 });
