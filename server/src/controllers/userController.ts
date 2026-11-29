@@ -9,6 +9,7 @@ import type {
 } from "../middleware/requireAuth.js";
 import { Routine } from "../models/Routine.js";
 import { Workout } from "../models/Workout.js";
+import { PasswordReset } from "../models/PasswordReset.js";
 import { issueAuthCookie } from "../utils/authCookie.js";
 
 function versionFilter(tokenVersion: number) {
@@ -618,6 +619,11 @@ export async function deleteUserAccount(
         );
 
         await Workout.deleteMany(
+          { userId: user._id },
+          { session },
+        );
+
+        await PasswordReset.deleteMany(
           { userId: user._id },
           { session },
         );

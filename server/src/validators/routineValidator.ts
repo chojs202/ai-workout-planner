@@ -41,7 +41,20 @@ const exerciseSchema = z.strictObject({
 
   sets: z
     .array(exerciseSetTargetSchema)
-    .min(1, "운동 세트를 하나 이상 입력해야 합니다."),
+    .min(1, "운동 세트를 하나 이상 입력해야 합니다.")
+    .superRefine((sets, context) => {
+      const numbers = new Set<number>();
+      sets.forEach((set, index) => {
+        if (numbers.has(set.setNumber)) {
+          context.addIssue({
+            code: "custom",
+            path: [index, "setNumber"],
+            message: "같은 운동 종목에서 세트 번호가 중복되었습니다.",
+          });
+        }
+        numbers.add(set.setNumber);
+      });
+    }),
 
   restSeconds: z
     .number()
@@ -120,7 +133,20 @@ const updateRoutineDaySchema = routineDaySchema
 
     exercises: z
       .array(updateExerciseSchema)
-      .min(1, "운동을 하나 이상 입력해야 합니다."),
+      .min(1, "운동을 하나 이상 입력해야 합니다.")
+      .superRefine((exercises, context) => {
+        const ids = new Set<string>();
+        exercises.forEach((exercise, index) => {
+          if (ids.has(exercise.id)) {
+            context.addIssue({
+              code: "custom",
+              path: [index, "id"],
+              message: "같은 운동일에서 운동 ID가 중복되었습니다.",
+            });
+          }
+          ids.add(exercise.id);
+        });
+      }),
   });
 
 export const updateRoutineSchema = createRoutineSchema
@@ -131,5 +157,18 @@ export const updateRoutineSchema = createRoutineSchema
     expectedUpdatedAt: z.string().datetime(),
     days: z
       .array(updateRoutineDaySchema)
-      .min(1, "운동일을 하나 이상 입력해야 합니다."),
+      .min(1, "운동일을 하나 이상 입력해야 합니다.")
+      .superRefine((days, context) => {
+        const ids = new Set<string>();
+        days.forEach((day, index) => {
+          if (ids.has(day.id)) {
+            context.addIssue({
+              code: "custom",
+              path: [index, "id"],
+              message: "루틴에서 운동일 ID가 중복되었습니다.",
+            });
+          }
+          ids.add(day.id);
+        });
+      }),
   }) satisfies z.ZodType<UpdateRoutineInput>;
