@@ -1,6 +1,8 @@
 import type { koTranslations } from "./ko";
 
 export const jaTranslations = {
+    editConflictReload: "ほかの画面で内容が変更されたため、保存できませんでした。再読み込みして最新の内容を確認し、編集し直してください。",
+    reloadLatest: "最新の内容を再読み込み",
 
     language: "言語",
     mainNavigation: "メインメニュー",

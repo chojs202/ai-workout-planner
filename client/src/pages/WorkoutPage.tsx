@@ -39,7 +39,7 @@ function getWorkoutError(
 ): WorkoutMessage {
   if (error instanceof ApiRequestError) {
     return {
-      translationKey: error.translationKey,
+      translationKey: error.status === 409 ? "editConflictReload" : error.translationKey,
     };
   }
 
@@ -1994,6 +1994,7 @@ function WorkoutPage() {
         actualReps,
         actualWeightKg,
         isCompleted,
+        ...(workout.status === "completed" ? { expectedUpdatedAt: workout.updatedAt } : {}),
       });
 
       setWorkout(result.workout);
@@ -2033,17 +2034,11 @@ function WorkoutPage() {
       }
       const result = await updateCompletedWorkout(workout.id, {
         notes: workoutNotes.trim(),
-        sets: latest.exercises.flatMap((exercise) =>
-          exercise.sets.map((set) => ({
-            routineExerciseId: exercise.routineExerciseId,
-            setNumber: set.setNumber,
-            actualReps: set.actualReps,
-            actualWeightKg: set.actualWeightKg,
-            isCompleted: set.isCompleted,
-          })),
-        ),
+        sets: [],
         deletedExerciseIds: [],
         deletedSets: [],
+        exerciseUpdates: [],
+        expectedUpdatedAt: latest.updatedAt,
       });
       setWorkout(result.workout);
       setSetDrafts(createSetDrafts(result.workout));
@@ -2592,6 +2587,9 @@ function WorkoutPage() {
               {workoutActionErrorMessage && (
                 <WorkoutActionErrorMessage role="alert">
                   {renderWorkoutMessage(workoutActionErrorMessage)}
+                  {"translationKey" in workoutActionErrorMessage && workoutActionErrorMessage.translationKey === "editConflictReload" && (
+                    <button type="button" onClick={() => window.location.reload()}>{t("reloadLatest")}</button>
+                  )}
                 </WorkoutActionErrorMessage>
               )}
 
@@ -2638,6 +2636,9 @@ function WorkoutPage() {
             {setSaveErrorMessage && (
               <SetErrorMessage role="alert">
                 {renderWorkoutMessage(setSaveErrorMessage)}
+                {"translationKey" in setSaveErrorMessage && setSaveErrorMessage.translationKey === "editConflictReload" && (
+                  <button type="button" onClick={() => window.location.reload()}>{t("reloadLatest")}</button>
+                )}
               </SetErrorMessage>
             )}
 

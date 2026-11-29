@@ -111,13 +111,16 @@ function EditRoutinePage() {
   }, [routineId]);
 
   async function handleUpdate(routineData: RoutineFormData): Promise<void> {
-    if (!routineId) {
+    if (!routineId || !routine) {
       throw new ApiRequestError("routineIdRequired");
     }
 
     const updateRequest = formDataToUpdateRequest(routineData);
 
-    await updateRoutine(routineId, updateRequest);
+    await updateRoutine(routineId, {
+      ...updateRequest,
+      expectedUpdatedAt: routine.updatedAt,
+    });
     showSuccessToast();
 
     navigate(`/routines/${routineId}`, {

@@ -1,6 +1,8 @@
 import type { koTranslations } from "./ko";
 
 export const enTranslations = {
+    editConflictReload: "This content changed elsewhere, so your edit was not saved. Reload the latest version and edit again.",
+    reloadLatest: "Reload latest version",
 
     language: "Language",
     mainNavigation: "Main navigation",

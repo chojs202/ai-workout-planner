@@ -88,7 +88,7 @@ export interface CreateRoutineRequest
 export type UpdateRoutineRequest = Omit<
   Routine,
   "id" | "userId" | "createdAt" | "updatedAt"
->;
+> & { expectedUpdatedAt: string };
 
 export interface RoutineResponse {
   routine: Routine;

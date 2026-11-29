@@ -532,6 +532,7 @@ it("다른 사용자의 완료된 운동 기록은 전체 수정할 수 없다",
         )
         .send({
             notes: "수정된 운동 메모",
+            expectedUpdatedAt: "2026-11-01T09:00:00.000Z",
             sets: [
                 {
                     routineExerciseId:

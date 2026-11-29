@@ -5,6 +5,7 @@ import type { AuthenticatedLocals } from "../middleware/requireAuth.js";
 import { Routine } from "../models/Routine.js";
 import { Workout } from "../models/Workout.js";
 import type { IWorkout } from "../models/Workout.js";
+import { nextUpdatedAt } from "../utils/nextUpdatedAt.js";
 import {
     completeWorkoutSchema,
     startWorkoutSchema,
@@ -198,6 +199,7 @@ export async function updateWorkoutSet(
         actualReps,
         actualWeightKg,
         isCompleted,
+        expectedUpdatedAt,
     } = validationResult.data;
     try {
         const workout = await Workout.findOne({
@@ -223,6 +225,15 @@ export async function updateWorkoutSet(
                 message: "운동 세트를 찾을 수 없습니다.",
             });
         }
+        if (workout.status === "completed" && !expectedUpdatedAt) {
+            return response.status(400).json({
+                message: "완료된 운동 기록의 버전이 필요합니다.",
+                errors: [{ path: "expectedUpdatedAt", message: "기록 버전이 필요합니다." }],
+            });
+        }
+        if (workout.status === "completed" && workout.updatedAt.toISOString() !== expectedUpdatedAt) {
+            return response.status(409).json({ message: "기록이 변경되었습니다. 새로고침한 뒤 다시 수정해주세요." });
+        }
         if (invalidCompletion(workoutSet, validationResult.data)) return rejectCompletion(response);
         workoutSet.isCompleted =
             workout.status === "completed"
@@ -230,6 +241,15 @@ export async function updateWorkoutSet(
                 : isCompleted;
         workoutSet.actualReps = actualReps;
         workoutSet.actualWeightKg = actualWeightKg;
+        if (workout.status === "completed") {
+            const saved = await Workout.findOneAndUpdate(
+                { _id: workoutId, userId: response.locals.userId, status: "completed", updatedAt: workout.updatedAt },
+                { $set: { exercises: workout.exercises, updatedAt: nextUpdatedAt(workout.updatedAt) } },
+                { new: true, runValidators: true, timestamps: false },
+            );
+            if (!saved) return response.status(409).json({ message: "기록이 변경되었습니다. 새로고침한 뒤 다시 수정해주세요." });
+            return response.status(200).json({ workout: serializeWorkout(saved) });
+        }
         await workout.save();
         return response.status(200).json({
             workout: serializeWorkout(workout),
@@ -278,10 +298,11 @@ export async function completeWorkout(
         }
         workout.status = "completed";
         workout.completedAt = new Date();
+        workout.updatedAt = nextUpdatedAt(workout.updatedAt);
         if (validationResult.data.notes !== undefined) {
             workout.notes = validationResult.data.notes;
         }
-        await workout.save();
+        await workout.save({ timestamps: false });
         return response.status(200).json({
             workout: serializeWorkout(workout),
         });
@@ -327,18 +348,14 @@ export async function updateCompletedWorkout(
                 message: "완료된 운동 기록만 전체 수정할 수 있습니다.",
             });
         }
+        const expectedUpdatedAt = validationResult.data.expectedUpdatedAt;
+        if (workout.updatedAt.toISOString() !== expectedUpdatedAt) {
+            return response.status(409).json({ message: "기록이 변경되었습니다. 새로고침한 뒤 다시 수정해주세요." });
+        }
         // Apply exercise snapshots separately from the legacy set-only protocol.
         // Match the read version in the database so a concurrent edit cannot be overwritten.
         if (validationResult.data.exerciseUpdates !== undefined) {
             const input = validationResult.data;
-            if (workout.updatedAt.toISOString() !== input.expectedUpdatedAt) {
-                return response
-                    .status(409)
-                    .json({
-                        message:
-                            "기록이 변경되었습니다. 화면을 새로고침한 후 다시 수정해주세요.",
-                    });
-            }
             const deletedIds = new Set(input.deletedExerciseIds);
             const originalIds = new Set(
                 workout.exercises.map((exercise) => exercise.routineExerciseId),
@@ -412,6 +429,21 @@ export async function updateCompletedWorkout(
                     .status(400)
                     .json({ message: "운동 종목 또는 세트 수가 올바르지 않습니다." });
             }
+            const changes: {
+                notes: string;
+                updatedAt: Date;
+                exercises?: typeof exercises;
+                workoutDate?: string;
+            } = {
+                notes: input.notes,
+                updatedAt: nextUpdatedAt(workout.updatedAt),
+            };
+            if (input.exerciseUpdates?.length || input.deletedExerciseIds.length) {
+                changes.exercises = exercises;
+            }
+            if (input.workoutDate !== undefined) {
+                changes.workoutDate = input.workoutDate;
+            }
             const saved = await Workout.findOneAndUpdate(
                 {
                     _id: workoutId,
@@ -420,13 +452,9 @@ export async function updateCompletedWorkout(
                     updatedAt: workout.updatedAt,
                 },
                 {
-                    $set: {
-                        exercises,
-                        notes: input.notes,
-                        workoutDate: input.workoutDate ?? workout.workoutDate,
-                    },
+                    $set: changes,
                 },
-                { new: true, runValidators: true },
+                { new: true, runValidators: true, timestamps: false },
             );
             if (!saved)
                 return response
@@ -564,9 +592,14 @@ export async function updateCompletedWorkout(
             }
         }
         workout.notes = validationResult.data.notes;
-        await workout.save();
+        const saved = await Workout.findOneAndUpdate(
+            { _id: workoutId, userId: response.locals.userId, status: "completed", updatedAt: workout.updatedAt },
+            { $set: { exercises: workout.exercises, notes: workout.notes, updatedAt: nextUpdatedAt(workout.updatedAt) } },
+            { new: true, runValidators: true, timestamps: false },
+        );
+        if (!saved) return response.status(409).json({ message: "기록이 변경되었습니다. 새로고침한 뒤 다시 수정해주세요." });
         return response.status(200).json({
-            workout: serializeWorkout(workout),
+            workout: serializeWorkout(saved),
         });
     } catch (error) {
         console.error("Failed to update completed workout", error);

@@ -70,6 +70,7 @@ export interface UpdateWorkoutSetRequest {
     actualWeightKg: number | null;
 
     isCompleted: boolean;
+    expectedUpdatedAt?: string;
 }
 
 export interface UpdateCompletedWorkoutRequest {
@@ -80,7 +81,7 @@ export interface UpdateCompletedWorkoutRequest {
     // Complete snapshots of only the exercises being changed or added.
     exerciseUpdates?: WorkoutExercise[];
     workoutDate?: string;
-    expectedUpdatedAt?: string;
+    expectedUpdatedAt: string;
 }
 
 export interface CompleteWorkoutRequest {

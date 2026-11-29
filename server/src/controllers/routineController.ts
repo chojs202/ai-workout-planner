@@ -8,6 +8,7 @@ import {
   createRoutineSchema,
   updateRoutineSchema,
 } from "../validators/routineValidator.js";
+import { nextUpdatedAt } from "../utils/nextUpdatedAt.js";
 
 
 function serializeRoutine(
@@ -176,24 +177,35 @@ export async function updateRoutine(
   }
 
   try {
+    const { expectedUpdatedAt, ...routineData } = validationResult.data;
+    const expectedDate = new Date(expectedUpdatedAt);
     const routine = await Routine.findOneAndUpdate(
       {
         _id: routineId,
         userId: response.locals.userId,
+        updatedAt: expectedDate,
       },
       {
-        $set: validationResult.data,
+        $set: {
+          ...routineData,
+          updatedAt: nextUpdatedAt(expectedDate),
+        },
       },
       {
         new: true,
         runValidators: true,
+        timestamps: false,
       },
     );
 
     if (!routine) {
-      return response.status(404).json({
-        message: "루틴을 찾을 수 없습니다.",
+      const exists = await Routine.exists({
+        _id: routineId,
+        userId: response.locals.userId,
       });
+      return exists
+        ? response.status(409).json({ message: "루틴이 변경되었습니다. 새로고침한 뒤 다시 수정해주세요." })
+        : response.status(404).json({ message: "루틴을 찾을 수 없습니다." });
     }
 
     return response.status(200).json({
