@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
 import request from "supertest";
+import type { Response as TestResponse } from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../../src/app.js";
 import { User } from "../../src/models/User.js";
@@ -105,6 +106,53 @@ async function requestCode(email: string) {
 
 async function verifyCode(email: string, code: string) {
   return request(app).post("/api/auth/password-reset/verify").send({ email, code });
+}
+
+// Delay responses from real MongoDB reads, not the reads or writes themselves.
+// This makes both HTTP handlers hold the same version before either can save.
+async function raceWorkoutRequests(
+  workoutId: string,
+  first: () => PromiseLike<TestResponse>,
+  second: () => PromiseLike<TestResponse>,
+): Promise<[TestResponse, TestResponse]> {
+  let firstRead!: () => void;
+  let bothRead!: () => void;
+  const readOne = new Promise<void>((resolve) => { firstRead = resolve; });
+  const readBoth = new Promise<void>((resolve) => { bothRead = resolve; });
+  const release: Array<() => void> = [];
+  const gates = [0, 1].map(() => new Promise<void>((resolve) => { release.push(resolve); }));
+  let reads = 0;
+  const execute = mongoose.Query.prototype.exec;
+  const spy = vi.spyOn(mongoose.Query.prototype, "exec").mockImplementation(async function (
+    this: mongoose.Query<unknown, unknown>,
+  ) {
+    const result = await execute.call(this);
+    if (this.model.modelName === "Workout" && "op" in this && this.op === "findOne" &&
+        String(this.getFilter()._id) === workoutId && reads < 2) {
+      const index = reads++;
+      if (reads === 1) firstRead();
+      if (reads === 2) bothRead();
+      await gates[index];
+    }
+    return result;
+  });
+  const pending: Array<Promise<TestResponse>> = [];
+  try {
+    const a = Promise.resolve(first());
+    pending.push(a);
+    await readOne;
+    const b = Promise.resolve(second());
+    pending.push(b);
+    await readBoth;
+    release[0]();
+    const firstResponse = await a;
+    release[1]();
+    return [firstResponse, await b];
+  } finally {
+    release.forEach((resolve) => resolve());
+    spy.mockRestore();
+    await Promise.allSettled(pending);
+  }
 }
 
 beforeAll(async () => {
@@ -548,6 +596,66 @@ describe("MongoDB integration: routine validation", () => {
 });
 
 describe("MongoDB integration: workouts", () => {
+  it("preserves the first completion and distinguishes an overlapping completion from a later retry", async () => {
+    const user = await createUser();
+    const { workoutId } = await createWorkout(user);
+    const auth = cookie(user._id.toString());
+    const path = `/api/workouts/${workoutId}`;
+    const [first, overlapping] = await raceWorkoutRequests(workoutId,
+      () => request(app).post(`${path}/complete`).set("Cookie", auth).send({ notes: "first completion" }),
+      () => request(app).post(`${path}/complete`).set("Cookie", auth).send({ notes: "stale completion" }),
+    );
+    expect(first.status).toBe(200);
+    expect(overlapping.status).toBe(409);
+    const retry = await request(app).post(`${path}/complete`).set("Cookie", auth).send({ notes: "retry" });
+    expect(retry.status).toBe(200);
+    expect(retry.body.workout).toEqual(first.body.workout);
+    const stored = await Workout.findById(workoutId);
+    expect(stored?.notes).toBe("first completion");
+    expect(stored?.completedAt?.toISOString()).toBe(first.body.workout.completedAt);
+    expect(stored?.updatedAt.toISOString()).toBe(first.body.workout.updatedAt);
+  });
+
+  it.each([
+    ["set", true], ["set", false],
+    ["reset", true], ["reset", false],
+    ["delete", true], ["delete", false],
+  ] as const)("serializes %s versus completion (completion first: %s) without data loss", async (operation, finishFirst) => {
+    const user = await createUser();
+    const { workoutId, exerciseId } = await createWorkout(user);
+    const auth = cookie(user._id.toString());
+    const path = `/api/workouts/${workoutId}`;
+    const seeded = await Workout.findById(workoutId).orFail();
+    seeded.exercises[0].sets[0].actualReps = 6;
+    seeded.exercises[0].sets[0].isCompleted = true;
+    seeded.exercises.push({ ...seeded.toObject().exercises[0], routineExerciseId: randomUUID(), name: "Second exercise" });
+    await seeded.save();
+    const finish = () => request(app).post(`${path}/complete`).set("Cookie", auth).send({ notes: "finished" });
+    const mutate = () => operation === "set"
+      ? request(app).patch(`${path}/sets`).set("Cookie", auth).send({
+        routineExerciseId: exerciseId, setNumber: 1, actualReps: 12, actualWeightKg: 30, isCompleted: true,
+      })
+      : request(app).delete(`${path}/exercises/${exerciseId}${operation === "reset" ? "/sets/1" : ""}`).set("Cookie", auth);
+    const [winner, loser] = await raceWorkoutRequests(workoutId,
+      finishFirst ? finish : mutate, finishFirst ? mutate : finish);
+    expect(winner.status).toBe(200);
+    expect(loser.status).toBe(409);
+    const current = await request(app).get(path).set("Cookie", auth);
+    expect(current.status).toBe(200);
+    expect(current.body.workout).toEqual(winner.body.workout);
+    expect(current.body.workout.updatedAt).not.toBe(seeded.updatedAt.toISOString());
+    if (finishFirst) {
+      expect(current.body.workout.status).toBe("completed");
+      expect(current.body.workout.exercises).toHaveLength(2);
+      expect(current.body.workout.exercises[0].sets[0].actualReps).toBe(6);
+    } else {
+      expect(current.body.workout.status).toBe("in_progress");
+      const completed = await finish();
+      expect(completed.status).toBe(200);
+      expect(completed.body.workout.exercises).toEqual(winner.body.workout.exercises);
+    }
+  });
+
   it("rejects a stale routine edit and preserves the newer edit", async () => {
     const user = await createUser();
     const { routine } = await createRoutine(user._id);

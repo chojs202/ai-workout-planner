@@ -48,7 +48,18 @@ beforeEach(() => {
         select: () => ({ lean: async () => ({ _id: userId, tokenVersion: 0 }) }),
     } as never);
     vi.spyOn(Workout, "findOne").mockResolvedValue(workout);
-    vi.spyOn(Workout, "findOneAndUpdate").mockResolvedValue(workout);
+    const findOneAndUpdate = Workout.findOneAndUpdate.bind(Workout);
+    vi.spyOn(Workout, "findOneAndUpdate").mockImplementation((filter, update, options) => {
+        // Preserve this test's stable version fixture; apply the persisted fields
+        // so retry assertions exercise the state returned by the atomic write.
+        if (update && "$set" in update && update.$set) {
+            const { updatedAt: _version, ...fields } = update.$set;
+            workout.set(fields);
+        }
+        const query = findOneAndUpdate(filter, update, options);
+        vi.spyOn(query, "exec").mockResolvedValue(workout);
+        return query;
+    });
     vi.spyOn(workout, "save").mockResolvedValue(workout);
 });
 afterEach(() => {
@@ -60,6 +71,7 @@ afterEach(() => {
 it.each([null, 0])("rejects a new completion with %s reps without saving", async (reps) => {
     await patchSet(reps, true).expect(400);
     expect(workout.save).not.toHaveBeenCalled();
+    expect(Workout.findOneAndUpdate).not.toHaveBeenCalled();
 });
 
 it.each([null, 0])("completes and undoes positive reps with weight %s, then resets", async (weight) => {
@@ -79,7 +91,8 @@ it("finishes an all-incomplete workout and does not overwrite it on retry", asyn
     const retry = await finish().expect(200);
     expect(retry.body.workout).toEqual(first.body.workout);
     expect(retry.body.workout.exercises[0].sets[0]).toMatchObject({ actualReps: 0, isCompleted: false });
-    expect(workout.save).toHaveBeenCalledTimes(2);
+    expect(Workout.findOneAndUpdate).toHaveBeenCalledTimes(2);
+    expect(workout.save).not.toHaveBeenCalled();
 });
 
 it("uses identical stored completions for the finish response, history, screen statistics and AI input", async () => {
