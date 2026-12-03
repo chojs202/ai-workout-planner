@@ -43,10 +43,16 @@ export async function createUser(
   >,
   response: Response,
 ): Promise<Response> {
+  const body = request.body;
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return response.status(400).json({
+      message: "이메일과 비밀번호를 입력해주세요.",
+    });
+  }
   const {
     email,
     password,
-  } = request.body;
+  } = body;
 
   if (
     typeof email !== "string" ||

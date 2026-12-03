@@ -241,19 +241,13 @@ export async function updateWorkoutSet(
                 : isCompleted;
         workoutSet.actualReps = actualReps;
         workoutSet.actualWeightKg = actualWeightKg;
-        if (workout.status === "completed") {
-            const saved = await Workout.findOneAndUpdate(
-                { _id: workoutId, userId: response.locals.userId, status: "completed", updatedAt: workout.updatedAt },
-                { $set: { exercises: workout.exercises, updatedAt: nextUpdatedAt(workout.updatedAt) } },
-                { new: true, runValidators: true, timestamps: false },
-            );
-            if (!saved) return response.status(409).json({ message: "기록이 변경되었습니다. 새로고침한 뒤 다시 수정해주세요." });
-            return response.status(200).json({ workout: serializeWorkout(saved) });
-        }
-        await workout.save();
-        return response.status(200).json({
-            workout: serializeWorkout(workout),
-        });
+        const saved = await Workout.findOneAndUpdate(
+            { _id: workoutId, userId: response.locals.userId, status: workout.status, updatedAt: workout.updatedAt },
+            { $set: { exercises: workout.exercises, updatedAt: nextUpdatedAt(workout.updatedAt) } },
+            { new: true, runValidators: true, timestamps: false },
+        );
+        if (!saved) return response.status(409).json({ message: "기록이 변경되었습니다. 새로고침한 뒤 다시 수정해주세요." });
+        return response.status(200).json({ workout: serializeWorkout(saved) });
     } catch (error) {
         console.error("Failed to update workout set", error);
         return response.status(500).json({
@@ -296,16 +290,18 @@ export async function completeWorkout(
                 workout: serializeWorkout(workout),
             });
         }
-        workout.status = "completed";
-        workout.completedAt = new Date();
-        workout.updatedAt = nextUpdatedAt(workout.updatedAt);
-        if (validationResult.data.notes !== undefined) {
-            workout.notes = validationResult.data.notes;
-        }
-        await workout.save({ timestamps: false });
-        return response.status(200).json({
-            workout: serializeWorkout(workout),
-        });
+        const saved = await Workout.findOneAndUpdate(
+            { _id: workoutId, userId: response.locals.userId, status: "in_progress", updatedAt: workout.updatedAt },
+            { $set: {
+                status: "completed",
+                completedAt: new Date(),
+                updatedAt: nextUpdatedAt(workout.updatedAt),
+                ...(validationResult.data.notes !== undefined ? { notes: validationResult.data.notes } : {}),
+            } },
+            { new: true, runValidators: true, timestamps: false },
+        );
+        if (!saved) return response.status(409).json({ message: "기록이 변경되었습니다. 새로고침한 뒤 다시 수정해주세요." });
+        return response.status(200).json({ workout: serializeWorkout(saved) });
     } catch (error) {
         console.error("Failed to complete workout", error);
         return response.status(500).json({
@@ -685,10 +681,13 @@ export async function deleteWorkoutExercise(
             });
         }
         workout.exercises.splice(exerciseIndex, 1);
-        await workout.save();
-        return response.status(200).json({
-            workout: serializeWorkout(workout),
-        });
+        const saved = await Workout.findOneAndUpdate(
+            { _id: workoutId, userId: response.locals.userId, status: "in_progress", updatedAt: workout.updatedAt },
+            { $set: { exercises: workout.exercises, updatedAt: nextUpdatedAt(workout.updatedAt) } },
+            { new: true, runValidators: true, timestamps: false },
+        );
+        if (!saved) return response.status(409).json({ message: "기록이 변경되었습니다. 새로고침한 뒤 다시 수정해주세요." });
+        return response.status(200).json({ workout: serializeWorkout(saved) });
     } catch (error) {
         console.error("Failed to delete workout exercise", error);
         return response.status(500).json({
@@ -749,10 +748,13 @@ export async function resetWorkoutSet(
         workoutSet.actualReps = null;
         workoutSet.actualWeightKg = null;
         workoutSet.isCompleted = false;
-        await workout.save();
-        return response.status(200).json({
-            workout: serializeWorkout(workout),
-        });
+        const saved = await Workout.findOneAndUpdate(
+            { _id: workoutId, userId: response.locals.userId, status: "in_progress", updatedAt: workout.updatedAt },
+            { $set: { exercises: workout.exercises, updatedAt: nextUpdatedAt(workout.updatedAt) } },
+            { new: true, runValidators: true, timestamps: false },
+        );
+        if (!saved) return response.status(409).json({ message: "기록이 변경되었습니다. 새로고침한 뒤 다시 수정해주세요." });
+        return response.status(200).json({ workout: serializeWorkout(saved) });
     } catch (error) {
         console.error("Failed to reset workout set", error);
         return response.status(500).json({
